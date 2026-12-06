@@ -55,15 +55,23 @@ For a feature too big for one PR, where you still want to review one PR at the e
    it (at most 12 slices, only `id`, `title`, `body`, `depends_on`, dependencies on earlier slices
    only), creates one `type:slice` issue per slice, and labels the ones without dependencies `agent`.
    Each slice branches from the epic branch and opens a PR into it.
-4. **Merge.** When a slice run ends `ready-for-review`, the workflow merges its PR into the epic
-   branch (merge commit), closes the slice issue, and starts the slices whose dependencies are now
-   all merged. Slices without a dependency between them run in parallel.
+4. **Merge.** There is no per-slice review. When a slice run ends `ready-for-review`, the workflow
+   merges its PR into the epic branch (merge commit) and closes the slice issue as completed. That
+   close event runs `slices.py chain` (no Claude): it starts the slices whose blockers are now all
+   closed, and marks the epic PR ready when every slice is closed. Slices without a dependency
+   between them run in parallel. Dependencies are also added as GitHub issue dependencies and
+   sub-issues of the epic, best effort; the marker in each slice body stays the source of truth.
+   A 15-minute `slices.py sweep` is the safety net: it starts ready slices that were missed and
+   retries failed or stuck ones (open, no `agent`, not waiting, not running, quiet for 10 minutes,
+   not waiting for the owner), within the retry cap. It makes no Claude calls and costs only a few
+   seconds of Actions time (free on public repos).
 5. **Review.** When every slice is in, the workflow marks the epic PR ready and comments on the
    epic. Review the whole feature there; each slice PR stays linked from its issue for tracing back.
    `@agent ...` on the epic PR makes changes on the epic branch.
 
 Only the workflow starts slice runs: the App labels its own slice issues. The caller's `if:` allows
 that one bot event, and the kit checks the sender is this App and the issue its own slice.
-**Existing callers:** copy the new `if:` from `templates/app-repo/.github/workflows/agent.yml`, or
-slices are created but never start. If a slice PR conflicts with slices merged before it, the
+**Existing callers:** copy the new `on:` (`closed` issues, a 15-minute `schedule`) and `if:` from
+`templates/app-repo/.github/workflows/agent.yml`, or
+slices are created but never start (and without `closed` and `schedule`, dependents never chain). If a slice PR conflicts with slices merged before it, the
 workflow comments on the slice; reply `@agent merge the epic branch and resolve the conflicts`.

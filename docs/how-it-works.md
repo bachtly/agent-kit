@@ -35,7 +35,9 @@ then implement after you reply `@agent approve` (or with changes).
 1. **Trigger.** An `issues: labeled` event (label `agent`) or an `issue_comment: created` event
    containing `@agent`. Only the repo owner's events pass the `if`, which also stops the bot's own
    comments from looping. The one exception is the App labeling its own epic slice issues `agent`
-   (see [Epics](usage.md#epics)). Both event types run from the default branch.
+   (see [Epics](usage.md#epics)). Both event types run from the default branch. Two more events
+   skip Claude and run only `slices.py chain` (a closed `type:slice` issue) or `slices.py sweep`
+   (the 15-minute schedule) in the separate `chain` job.
 2. **Concurrency.** One run at a time per repo and issue/PR number. Later runs queue; nothing is
    cancelled.
 3. **Steps:**

@@ -46,8 +46,67 @@ permissions:
   contents: read
 
 jobs:
+  # Event-driven slice chaining, no Claude: a closed slice starts what it unblocked (or finishes the
+  # epic); a schedule sweeps for missed starts and stuck slices. Python and `gh` only.
+  chain:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'issues' && github.event.action == 'closed' &&
+       contains(github.event.issue.labels.*.name, 'type:slice'))
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 10
+    concurrency:
+      group: agent-chain-${{ github.repository }}-${{ github.event.issue.number || 'sweep' }}
+      cancel-in-progress: false
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Mint GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+
+      - name: Resolve bot identity
+        id: bot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: echo "login=${SLUG}[bot]" >> "$GITHUB_OUTPUT"
+
+      - name: Check sender
+        if: ${{ github.event_name == 'issues' }}
+        env:
+          SENDER: ${{ github.event.sender.login }}
+          OWNER: ${{ github.repository_owner }}
+          BOT_LOGIN: ${{ steps.bot.outputs.login }}
+        run: |
+          if [ "$SENDER" != "$OWNER" ] && [ "$SENDER" != "$BOT_LOGIN" ]; then
+            echo "::error::Issue closed by ${SENDER}, which is neither the owner nor this App. Refusing."
+            exit 1
+          fi
+
+      - name: Check out agent-kit
+        uses: actions/checkout@v7
+        with:
+          repository: bachtly/agent-kit
+          ref: ${{ inputs.kit_ref }}
+          path: .agent-kit
+          persist-credentials: false
+
+      - name: Chain or sweep
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AGENT_BOT_LOGIN: ${{ steps.bot.outputs.login }}
+          ISSUE: ${{ github.event.issue.number }}
+          MODE: ${{ github.event_name == 'schedule' && 'sweep' || 'chain' }}
+        run: python3 .agent-kit/router/slices.py "$MODE"
+
   run:
-    # Same check as the caller, repeated here as defense in depth. The second branch lets the App
+    # Same check as the caller, repeated here as defense in depth. Closed-issue and schedule events
+    # never match (no `label`, no `comment`): they are handled by the `chain` job. The second branch lets the App
     # start a slice run by labeling its own slice issue; "Check sender" and the router verify that
     # the bot is this App and that the issue is its own slice.
     if: >-
