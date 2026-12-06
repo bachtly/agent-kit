@@ -6,6 +6,8 @@
   slices.py land     after a slice run that ended `ready-for-review`: merge the slice PR into
                      the epic branch, close the slice issue, start slices whose dependencies
                      are now all merged, and when every slice is in, mark the epic PR ready.
+                     A run that ends without landing (in-progress/blocked) is retried.
+  slices.py retry    after a failed slice run: label the slice `agent` again (exit 1 once out of retries).
 
 Env: REPO, ISSUE (the run's origin issue), AGENT_BOT_LOGIN, GH_TOKEN (for gh);
      land also EPIC and PR (the slice PR number, may be empty).
@@ -31,6 +33,7 @@ MAX_BODY = 20_000
 SLICE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 WAITING = "slice:waiting"
 MERGE_ATTEMPTS, MERGE_RETRY_SECONDS = 3, 5  # mergeability is computed lazily after PR creation
+MAX_RETRIES = 2  # counted with labels `agent:retry-1`, `agent:retry-2` on the slice issue
 STATUS = re.compile(r"^\*\*Status:\*\*\s*`?([a-z-]+)", re.M)
 
 
@@ -150,10 +153,27 @@ def run_status(path=OUT / "state.md"):
     return match.group(1) if match else None
 
 
+def retry(api, repo, number):
+    """Run a stuck or failed slice again, at most MAX_RETRIES times. True if it was restarted."""
+    issue = api.get(f"repos/{repo}/issues/{number}")
+    labels = route.label_names(issue)
+    if route.SLICE_LABEL not in labels:
+        return False
+    used = sum(1 for n in range(1, MAX_RETRIES + 1) if f"agent:retry-{n}" in labels)
+    if used >= MAX_RETRIES:
+        return False
+    api.request("POST", f"repos/{repo}/issues/{number}/labels", {"labels": [f"agent:retry-{used + 1}"]})
+    comment(api, repo, number, f"The run did not finish. Retrying ({used + 1} of {MAX_RETRIES}).")
+    start(api, repo, number)
+    return True
+
+
 def land(api, repo, number, epic, pr, owner, bot, state_path=OUT / "state.md"):
     status = run_status(state_path)
     if status != "ready-for-review":
         print(f"slice #{number} status is {status!r}: not landing")
+        if status in ("in-progress", "blocked"):
+            retry(api, repo, number)
         return False
     if not pr:
         print(f"slice #{number} has no PR (no commits): not landing")
@@ -233,8 +253,10 @@ def main():
         create(api, repo, int(env["ISSUE"]), owner, bot)
     elif sys.argv[1:] == ["land"]:
         land(api, repo, int(env["ISSUE"]), int(env["EPIC"]), env.get("PR", ""), owner, bot)
+    elif sys.argv[1:] == ["retry"]:
+        return 0 if retry(api, repo, int(env["ISSUE"])) else 1
     else:
-        raise SystemExit("usage: slices.py create|land")
+        raise SystemExit("usage: slices.py create|land|retry")
 
 
 if __name__ == "__main__":

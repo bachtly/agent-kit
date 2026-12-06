@@ -35,6 +35,9 @@ class FakeApi:
         self.ready = []
 
     def get(self, path):
+        if path.startswith(f"repos/{REPO}/issues/"):
+            number = int(path.rsplit("/", 1)[1])
+            return next(i for i in self.issues if i["number"] == number)
         return self.pulls[path]
 
     def list(self, path):
@@ -176,9 +179,14 @@ class LandTests(unittest.TestCase):
 
     def test_not_landed_unless_ready_for_review(self):
         for status in ("in-progress", "blocked", "waiting-for-owner"):
-            api = FakeApi(pulls=self.PULL)
+            api = FakeApi(issues=[slice_issue(11, "contract")], pulls=self.PULL)
             self.assertFalse(self.land(api, status=status))
-            self.assertEqual(api.calls, [])
+            self.assertFalse(any(m in ("PUT", "PATCH") for m, _, _ in api.calls))
+
+    def test_stuck_run_is_retried(self):
+        api = FakeApi(issues=[slice_issue(11, "contract")], pulls=self.PULL)
+        self.assertFalse(self.land(api, status="in-progress"))
+        self.assertEqual(api.labeled_agent(), [11])
 
     def test_no_pr_not_landed(self):
         api = FakeApi()
@@ -223,3 +231,22 @@ class LandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryTests(unittest.TestCase):
+    def test_first_and_second_retry_then_stop(self):
+        api = FakeApi(issues=[slice_issue(11, "a")])
+        self.assertTrue(slices.retry(api, REPO, 11))
+        self.assertIn(("POST", f"repos/{REPO}/issues/11/labels", {"labels": ["agent:retry-1"]}), api.calls)
+        api = FakeApi(issues=[slice_issue(11, "a", labels=("type:slice", "agent:retry-1"))])
+        self.assertTrue(slices.retry(api, REPO, 11))
+        self.assertIn(("POST", f"repos/{REPO}/issues/11/labels", {"labels": ["agent:retry-2"]}), api.calls)
+        self.assertEqual(api.labeled_agent(), [11])
+        api = FakeApi(issues=[slice_issue(11, "a", labels=("type:slice", "agent:retry-1", "agent:retry-2"))])
+        self.assertFalse(slices.retry(api, REPO, 11))
+        self.assertEqual(api.calls, [])
+
+    def test_only_slice_issues(self):
+        api = FakeApi(issues=[slice_issue(11, "a", labels=())])
+        self.assertFalse(slices.retry(api, REPO, 11))
+        self.assertEqual(api.calls, [])

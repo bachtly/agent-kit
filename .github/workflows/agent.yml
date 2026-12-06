@@ -186,6 +186,8 @@ jobs:
           plugins: ${{ steps.route.outputs.plugins }}
           bot_name: ${{ steps.bot.outputs.login }}
           bot_id: ${{ steps.bot.outputs.id }}
+          # Slice runs are started by our App labeling the issue; the sender check above already limits bots to it.
+          allowed_bots: ${{ steps.bot.outputs.login }}
 
       - name: Push, open draft PR, post comments
         id: push
@@ -279,6 +281,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EPIC: ${{ steps.route.outputs.epic }}
+          AGENT_BOT_LOGIN: ${{ steps.bot.outputs.login }}
         run: |
+          # A failed slice run is retried twice (`agent` label again) before it is left as failed.
+          if [ -n "$EPIC" ] && ISSUE="$NUMBER" python3 .agent-kit/router/slices.py retry; then
+            gh api "repos/${REPO}/issues/${NUMBER}/comments" -f body="Agent run failed, retrying: ${RUN_URL}" > /dev/null
+            exit 0
+          fi
           gh api -X POST "repos/${REPO}/issues/${NUMBER}/labels" -f "labels[]=agent:failed" > /dev/null
           gh api "repos/${REPO}/issues/${NUMBER}/comments" -f body="Agent run failed: ${RUN_URL}" > /dev/null
