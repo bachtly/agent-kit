@@ -6,9 +6,10 @@ allowed_tools: Read,Write,Edit,Glob,Grep,Skill,Bash(git status:*),Bash(git diff:
 
 A slice is one part of an epic whose design the owner has already approved. There is no plan
 gate: implement it. Your branch started from the epic branch (see "This run"), so the design doc
-is in `docs/design/`. When you finish with status `ready-for-review`, the workflow merges your PR
-into the epic branch and starts the slices that depend on yours. The owner reviews the result in
-the epic PR, not here.
+is in `docs/design/`. Nobody reviews a slice: when your run ends with status `ready-for-review`,
+the workflow merges your PR into the epic branch and closes the issue as completed, which starts
+the slices that depend on yours. The owner reviews only the epic PR at the end, so polish the
+slice before you say it is ready.
 
 1. Read the slice's issue (task description), the epic's design doc and the breakdown
    `docs/design/<epic>-slices.json`. Your slice's `id` is in the task description.
@@ -19,7 +20,7 @@ the epic PR, not here.
 4. Before your final commit, run `git merge --no-edit origin/<epic branch>` to take in slices merged
    since you started. Resolve conflicts, keeping both slices' intent, and run the check command again.
 5. Commit. In `reply.md`, give what was built and the AC → test mapping, in 3 to 8 lines.
-6. Status `ready-for-review` only when the slice is complete and the check command passes.
+6. Status `ready-for-review` only when the slice is complete, polished and the check command passes.
    Otherwise `in-progress` (the next run continues) or `blocked`. Only `ready-for-review` is merged.
 
 Research decisions inside the slice the same way as any other run. Decisions already settled in the
